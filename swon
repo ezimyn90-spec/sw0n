@@ -1,0 +1,126 @@
+-- === НАСТРОЙКИ СКРИПТА ===
+local Settings = {
+    AimbotEnabled = true,
+    AimPart = "Head",          -- Куда целиться: "Head" (Голова) или "HumanoidRootPart" (Торс)
+    FOV = 150,                 -- Радиус круга проверки (в пикселях)
+    Smoothness = 0.08,         -- Плавность: чем меньше значение (например, 0.05), тем плавнее доводка
+    
+    ESPEnabled = true,
+    BoxColor = Color3.fromRGB(255, 0, 75),       -- Цвет заливки бокса
+    OutlineColor = Color3.fromRGB(255, 255, 255) -- Цвет обводки бокса
+}
+
+-- === СЕРВИСЫ ROBLOX ===
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+-- === СОЗДАНИЕ ВИЗУАЛЬНОГО КРУГА FOV ===
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = 1.5
+FOVCircle.Color = Color3.fromRGB(255, 255, 255)
+FOVCircle.Filled = false
+FOVCircle.Transparency = 0.6
+FOVCircle.Radius = Settings.FOV
+FOVCircle.Visible = true
+
+-- === ФУНКЦИЯ ПОИСКА БЛИЖАЙШЕЙ ЦЕЛИ В ПРЕДЕЛАХ FOV ===
+local function GetClosestPlayer()
+    local Target = nil
+    local ShortestDistance = math.huge
+
+    for _, player in pairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer and player.Character then
+            local Character = player.Character
+            local AimPart = Character:FindFirstChild(Settings.AimPart)
+            local Humanoid = Character:FindFirstChildOfClass("Humanoid")
+            
+            -- Проверяем, жив ли игрок
+            if AimPart and Humanoid and Humanoid.Health > 0 then
+                local ScreenPos, OnScreen = Camera:WorldToViewportPoint(AimPart.Position)
+                
+                -- Если цель на экране, считаем дистанцию от курсора
+                if OnScreen then
+                    local MousePos = UserInputService:GetMouseLocation()
+                    local Distance = (Vector2.new(ScreenPos.X, ScreenPos.Y) - MousePos).Magnitude
+
+                    -- Проверка: входит ли цель в радиус FOV
+                    if Distance < ShortestDistance and Distance <= Settings.FOV then
+                        ShortestDistance = Distance
+                        Target = player
+                    end
+                end
+            end
+        end
+    end
+    return Target
+end
+
+-- === ОСНОВНОЙ ЦИКЛ АИМБОТА ===
+RunService.RenderStepped:Connect(function()
+    -- Обновляем позицию круга FOV под курсор мыши
+    local MousePos = UserInputService:GetMouseLocation()
+    FOVCircle.Position = MousePos
+    FOVCircle.Radius = Settings.FOV
+
+    -- Аимбот срабатывает при зажатой правой кнопке мыши (ПКМ)
+    if Settings.AimbotEnabled and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+        local TargetPlayer = GetClosestPlayer()
+        
+        if TargetPlayer and TargetPlayer.Character then
+            local AimPart = TargetPlayer.Character:FindFirstChild(Settings.AimPart)
+            if AimPart then
+                -- Рассчитываем целевой CFrame для камеры
+                local CurrentCFrame = Camera.CFrame
+                local TargetCFrame = CFrame.new(CurrentCFrame.Position, AimPart.Position)
+                
+                -- Линейная интерполяция (Lerp) для создания эффекта плавности
+                Camera.CFrame = CurrentCFrame:Lerp(TargetCFrame, Settings.Smoothness)
+            end
+        end
+    end
+end)
+
+-- === СИСТЕМА ESP BOXES (HIGHLIGHTS) ===
+local function ApplyESP(player)
+    local function CreateHighlight(character)
+        if not Settings.ESPEnabled then return end
+        
+        -- Используем встроенный Highlight для создания бокса/силуэта
+        local Highlight = character:FindFirstChildOfClass("Highlight")
+        if not Highlight then
+            Highlight = Instance.new("Highlight")
+            Highlight.Parent = character
+        end
+        
+        Highlight.FillColor = Settings.BoxColor
+        Highlight.FillTransparency = 0.5 -- Прозрачность заливки внутри бокса
+        Highlight.OutlineColor = Settings.OutlineColor
+        Highlight.OutlineTransparency = 0 -- Четкая обводка контура
+        Highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop -- Видно сквозь стены
+    end
+
+    -- Вешаем событие на спавн персонажа
+    player.CharacterAdded:Connect(function(character)
+        task.wait(0.5) -- Небольшая задержка для корректной загрузки частей тела
+        CreateHighlight(character)
+    end)
+    
+    -- Если игрок уже на карте
+    if player.Character then
+        CreateHighlight(player.Character)
+    end
+end
+
+-- Запуск ESP для текущих и новых игроков
+for _, player in pairs(Players:GetPlayers()) do
+    if player ~= LocalPlayer then
+        ApplyESP(player)
+    end
+end
+
+Players.PlayerAdded:Connect(function(player)
+    ApplyESP(player)
+end)
